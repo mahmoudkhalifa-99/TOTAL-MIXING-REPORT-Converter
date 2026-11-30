@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { addCatalogItems, pushLocalSetting } from '../utils/catalogCloud';
 import {
   Download,
   Copy,
@@ -281,6 +282,7 @@ export const DriveSummaryView: React.FC<DriveSummaryViewProps> = ({
     setOverrides(nextOverrides);
     try {
       localStorage.setItem(DRIVE_OVERRIDES_STORAGE_KEY, JSON.stringify(nextOverrides));
+      void pushLocalSetting(DRIVE_OVERRIDES_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
@@ -308,6 +310,8 @@ export const DriveSummaryView: React.FC<DriveSummaryViewProps> = ({
       const mergedList = Array.from(mergedMap.values());
 
       setCustomCatalog(mergedList);
+      // also save the imported items in the cloud database
+      addCatalogItems(entries).catch(() => undefined);
       try {
         localStorage.setItem(
           DRIVE_CUSTOM_CATALOG_STORAGE_KEY,

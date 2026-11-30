@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// Firestore security rules for the "khalifa-991" project.
+// Paste them in: Firebase console -> Firestore Database -> Rules -> Publish.
+//
+// NOTE: the app has no login screen yet, so these rules let anyone who has the app link
+// read and write the two collections below. Keep the link private, or add Firebase
+// Authentication and replace `if true` with `if request.auth != null`.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /catalogItems/{id} {
+      allow read, write: if true;
+    }
+    match /settings/{id} {
+      allow read, write: if true;
+    }
+  }
+}

@@ -26,6 +26,7 @@ import {
 import { calculateSadatControlReport } from '../utils/sadatControlCalculator';
 import { exportDailySpendStyledExcel } from '../utils/styledExcelExport';
 import { exportToCsv, copyTableToClipboard } from '../utils/excelExport';
+import { pushLocalSetting } from '../utils/catalogCloud';
 
 interface DailySpendViewProps {
   sheet: SheetData;
@@ -119,6 +120,7 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
   const persist = (key: string, value: unknown) => {
     try {
       window.localStorage.setItem(key, JSON.stringify(value));
+      void pushLocalSetting(key);
     } catch {
       // storage unavailable: changes still apply for this session
     }

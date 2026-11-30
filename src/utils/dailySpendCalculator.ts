@@ -29,6 +29,11 @@ export interface DailySpendItemDef {
   code?: string;
   driveCode?: string;
   custom?: boolean;
+  /**
+   * Optional tolerant matcher used when none of the aliases match exactly
+   * (receives the lower-cased item name from the report).
+   */
+  test?: (lowerName: string) => boolean;
 }
 
 /** Items the user added himself (persisted in the browser) */
@@ -65,12 +70,23 @@ export function loadDailySpendCodeOverrides(): DailySpendCodeOverrides {
   }
 }
 
+
+/** standalone "B" marker: "46% B", "46%B", "(B)", "- B" ... */
+const hasBMarker = (n: string): boolean => /(?:^|[^a-z0-9])b(?:$|[^a-z0-9])/.test(n) || /\d\s*%?\s*b$/.test(n);
+const isSoya = (n: string): boolean => /\bsoy(?:a|abean)?\b/.test(n) || /soya/.test(n);
+const notOtherSoya = (n: string): boolean => !/(imported|o\/c|\boc\b|oil|full|\b44\b|\b42\b)/.test(n);
+
+/** Local soya 46% B tolerant match: any soya 46% line carrying a B marker (SOYA 46% B, Local soya 46%B ...) */
+const matchLocalSoya46B = (n: string): boolean => isSoya(n) && /46/.test(n) && hasBMarker(n) && notOtherSoya(n);
+/** Local soya 46% tolerant match: soya 46% with NO B marker */
+const matchLocalSoya46 = (n: string): boolean => isSoya(n) && /46/.test(n) && !hasBMarker(n) && notOtherSoya(n);
+
 export const DAILY_SPEND_ITEMS: DailySpendItemDef[] = [
   { en: 'Corn', ar: 'الذرة', aliases: ['Corn', 'Yellow Corn'] },
   { en: 'local white corn (1)', ar: 'الذرة بيضاء', aliases: ['local white corn (1)', 'local white corn'] },
   { en: 'Local yellow corn', ar: 'الذرة صفراء محلى', aliases: ['Local yellow corn'] },
   { en: 'Sorghum bicolor', ar: 'الذرة سورجم', aliases: ['Sorghum bicolor', 'Sorghum'] },
-  { en: 'Local soya 46%', ar: 'صويا 46%', aliases: ['Local soya 46%', 'Soya 46%', 'SOYA 46%'] },
+  { en: 'Local soya 46%', ar: 'صويا 46%', aliases: ['Local soya 46%', 'Soya 46%', 'SOYA 46%'], test: matchLocalSoya46 },
   { en: 'Soya Oil', ar: 'زيت صويا', aliases: ['Soya Oil'] },
   { en: 'soya 44%', ar: 'صويا 44%', aliases: ['soya 44%'] },
   { en: 'HI Fat Soya 42%', ar: 'صويا هاى فات', aliases: ['HI Fat Soya 42%', 'Hi Fat Soya'] },
@@ -89,7 +105,7 @@ export const DAILY_SPEND_ITEMS: DailySpendItemDef[] = [
   { en: 'Limistone', ar: 'حجر جيرى', aliases: ['Limistone', 'Limestone'] },
   { en: 'Rice Bran 14%', ar: 'رجيع الكون', aliases: ['Rice Bran 14%', 'Rice Bran'] },
   { en: 'MONO CALCIUM', ar: 'مونو كالسيوم', aliases: ['MONO CALCIUM', 'Mono calcium'] },
-  { en: 'Local soya 46% B', ar: 'صويا', aliases: ['Local soya 46% B', 'SOYA 46% B', 'Soya 46% B'] },
+  { en: 'Local soya 46% B', ar: 'صويا', aliases: ['Local soya 46% B', 'SOYA 46% B', 'Soya 46% B'], test: matchLocalSoya46B },
   { en: 'Poultry Meal 60% Dark', ar: 'مسحوق بروتين', aliases: ['Poultry Meal 60% Dark'] },
   { en: 'Poultry meal feathers', ar: 'بروتين معصور', aliases: ['Poultry meal feathers'] },
   { en: 'Soya O/C 46% (D)', ar: 'Soya O/C 46% (D)', aliases: ['Soya O/C 46% (D)', 'Soya O/C 46% D'] },
@@ -193,7 +209,13 @@ export function calculateDailySpend(
     const qty = divisor > 0 ? rawQty / divisor : rawQty;
     fileTotal += qty;
 
-    const idx = aliasMap.get(compact(name));
+    let idx = aliasMap.get(compact(name));
+    if (idx === undefined) {
+      // tolerant fallback for lines whose spelling varies between reports (e.g. "Local soya 46%B", "SOYA 46 % B")
+      const lower = name.toLowerCase();
+      const hit = allItems.findIndex((d) => d.test && d.test(lower));
+      if (hit !== -1) idx = hit;
+    }
     if (idx !== undefined) {
       rowsOut[idx].qty += qty;
       rowsOut[idx].hasData = true;

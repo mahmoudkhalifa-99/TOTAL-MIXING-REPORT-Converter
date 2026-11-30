@@ -6,6 +6,8 @@ import { ExcelGrid } from './components/ExcelGrid';
 import { FeaturesSection } from './components/FeaturesSection';
 import { FeaturesModal } from './components/FeaturesModal';
 import { HistoryModal } from './components/HistoryModal';
+import { CatalogManagerModal } from './components/CatalogManagerModal';
+import { startCloudSync, useCloudCatalog } from './utils/catalogCloud';
 import { HelpModal } from './components/HelpModal';
 import {
   ExtractedDocument,
@@ -47,6 +49,13 @@ export default function App() {
 
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [isHistoryOpen, setIsHistoryOpen] = useState<boolean>(false);
+  const [isCatalogOpen, setIsCatalogOpen] = useState<boolean>(false);
+  const cloudCatalog = useCloudCatalog();
+
+  // Start the realtime Firebase sync once when the app opens
+  useEffect(() => {
+    startCloudSync();
+  }, []);
   const [isHelpOpen, setIsHelpOpen] = useState<boolean>(false);
   const [isFeaturesModalOpen, setIsFeaturesModalOpen] = useState<boolean>(false);
   const [showFeatures, setShowFeatures] = useState<boolean>(false);
@@ -280,6 +289,8 @@ export default function App() {
       <AppZoomControl />
       <Header
         onOpenHistory={() => setIsHistoryOpen(true)}
+        onOpenCatalog={() => setIsCatalogOpen(true)}
+        catalogCount={cloudCatalog.items.length}
         onOpenHelp={() => setIsHelpOpen(true)}
         onOpenFeatures={() => {
           if (currentDocument) {
@@ -436,6 +447,8 @@ export default function App() {
       </main>
 
       {/* History Modal */}
+      <CatalogManagerModal isOpen={isCatalogOpen} onClose={() => setIsCatalogOpen(false)} />
+
       <HistoryModal
         isOpen={isHistoryOpen}
         onClose={() => setIsHistoryOpen(false)}

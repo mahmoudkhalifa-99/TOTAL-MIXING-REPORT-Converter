@@ -51,6 +51,7 @@ import { ControlPivotView } from './ControlPivotView';
 import { SadatControlReportView } from './SadatControlReportView';
 import { DriveSummaryView } from './DriveSummaryView';
 import { DailySpendView } from './DailySpendView';
+import { useCloudCatalog } from '../utils/catalogCloud';
 import {
   calculateCategoryTotals,
   formatWeight,
@@ -157,6 +158,9 @@ export const ExcelGrid: React.FC<ExcelGridProps> = ({
     if (!currentSheet || !currentSheet.headers) return -1;
     return findItemTypeColumnIndex(currentSheet.headers);
   }, [currentSheet]);
+
+  // Cloud (Firebase) data version: report views reload their stored catalog when it changes
+  const { version: cloudVersion } = useCloudCatalog();
 
   // Count items per category (تسمين، سمك، بط، اليف)
   const categoryCounts = useMemo(() => {
@@ -835,12 +839,14 @@ export const ExcelGrid: React.FC<ExcelGridProps> = ({
 
       {activePage === 'control_pivot' && totalsSummary.hasItemTypeColumn ? (
         <ControlPivotView
+          key={`cloud-${cloudVersion}`}
           sheet={currentSheet}
           fileName={fileName}
           tableFontClass={currentFontStep.tableClass}
         />
       ) : activePage === 'sadat_control' && (totalsSummary.hasItemTypeColumn || findFormulaColumnIndex(currentSheet.headers) !== -1) ? (
         <SadatControlReportView
+          key={`cloud-${cloudVersion}`}
           sheet={currentSheet}
           fileName={fileName}
           documentTitle={document.documentTitle}
@@ -854,12 +860,14 @@ export const ExcelGrid: React.FC<ExcelGridProps> = ({
         />
       ) : activePage === 'daily_spend' ? (
         <DailySpendView
+          key={`cloud-${cloudVersion}`}
           sheet={currentSheet}
           fileName={fileName}
           documentTitle={document.documentTitle}
         />
       ) : activePage === 'drive_summary' ? (
         <DriveSummaryView
+          key={`cloud-${cloudVersion}`}
           sheet={currentSheet}
           fileName={fileName}
           tableFontClass={currentFontStep.tableClass}

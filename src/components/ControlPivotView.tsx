@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { addCatalogItems, pushLocalSetting } from '../utils/catalogCloud';
 import {
   Download,
   Copy,
@@ -246,6 +247,7 @@ export const ControlPivotView: React.FC<ControlPivotViewProps> = ({
     setOverrides(updated);
     try {
       localStorage.setItem(DRIVE_OVERRIDES_STORAGE_KEY, JSON.stringify(updated));
+      void pushLocalSetting(DRIVE_OVERRIDES_STORAGE_KEY);
     } catch (err) {
       console.error('Failed to save drive code override', err);
     }
@@ -264,6 +266,8 @@ export const ControlPivotView: React.FC<ControlPivotViewProps> = ({
         setCustomCatalog(merged);
         try {
           localStorage.setItem(DRIVE_CUSTOM_CATALOG_STORAGE_KEY, JSON.stringify(merged.slice(0, 1500)));
+          // also save the imported items in the cloud database
+          addCatalogItems(entries).catch(() => undefined);
         } catch (err) {
           console.error('Failed to persist custom catalog', err);
         }

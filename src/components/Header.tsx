@@ -1,8 +1,10 @@
 import React from 'react';
-import { FileSpreadsheet, History, HelpCircle, Sparkles, Trash2 } from 'lucide-react';
+import { FileSpreadsheet, History, HelpCircle, Sparkles, Trash2, Database } from 'lucide-react';
 
 interface HeaderProps {
   onOpenHistory: () => void;
+  onOpenCatalog?: () => void;
+  catalogCount?: number;
   onOpenHelp: () => void;
   onOpenFeatures?: () => void;
   onNewConversion?: () => void;
@@ -16,6 +18,8 @@ interface HeaderProps {
 
 export const Header: React.FC<HeaderProps> = ({
   onOpenHistory,
+  onOpenCatalog,
+  catalogCount = 0,
   onOpenHelp,
   onOpenFeatures,
   onNewConversion,
@@ -107,6 +111,20 @@ export const Header: React.FC<HeaderProps> = ({
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
               <span>PDF to Excel Converter</span>
+            </button>
+          )}
+
+          {onOpenCatalog && (
+            <button
+              onClick={onOpenCatalog}
+              className="px-3.5 py-2 text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0"
+              title="قاعدة بيانات الأصناف (Firebase): إضافة صنف أو استيراد من إكسيل"
+            >
+              <Database className="w-4 h-4 text-emerald-700" />
+              <span className="hidden sm:inline">قاعدة الأصناف</span>
+              {catalogCount > 0 && (
+                <span className="text-xs font-mono font-bold text-emerald-700">({catalogCount})</span>
+              )}
             </button>
           )}
 
