@@ -875,6 +875,41 @@ function postProcessSheet(sheet: SheetData, doc: Partial<ExtractedDocument>): Sh
   return current;
 }
 
+/**
+ * Reads ANY text PDF into a plain matrix of cells (one array per visual line, cells in left-to-right order).
+ * Used for small correction sheets (e.g. a batch correction table) that are not Crystal Reports exports.
+ */
+export async function extractMatrixFromPdfLocal(file: File): Promise<string[][]> {
+  const buffer = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(buffer), verbosity: 0 }).promise;
+  const matrix: string[][] = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const viewport = page.getViewport({ scale: 1 });
+    const content = await page.getTextContent();
+    const spans: RawSpan[] = [];
+    for (const item of content.items as any[]) {
+      if (!item || typeof item.str !== 'string' || !item.str.trim()) continue;
+      const rawTr = Array.isArray(item.transform) ? item.transform : [1, 0, 0, 10, 0, 0];
+      const tx = pdfjsLib.Util.transform(viewport.transform, rawTr);
+      if (Math.abs(tx[1]) > Math.abs(tx[0]) * 1.5 && Math.abs(tx[1]) > 0.5) continue;
+      spans.push({
+        str: item.str,
+        x: tx[4] || 0,
+        y: tx[5] || 0,
+        width: Math.abs(item.width || 0),
+        height: Math.hypot(tx[2] || 0, tx[3] || 0) || item.height || 10,
+        pageNum: p,
+      });
+    }
+    for (const line of groupSpansIntoLines(spans, false)) {
+      matrix.push(line.chunks.map((c) => c.text));
+    }
+  }
+  return matrix;
+}
+
 export async function extractDocumentFromPdfLocal(
   file: File,
   options: ConversionOptions,

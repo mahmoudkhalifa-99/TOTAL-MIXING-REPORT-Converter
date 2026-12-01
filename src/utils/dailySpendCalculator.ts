@@ -79,7 +79,10 @@ const notOtherSoya = (n: string): boolean => !/(imported|o\/c|\boc\b|oil|full|\b
 /** Local soya 46% B tolerant match: any soya 46% line carrying a B marker (SOYA 46% B, Local soya 46%B ...) */
 const matchLocalSoya46B = (n: string): boolean => isSoya(n) && /46/.test(n) && hasBMarker(n) && notOtherSoya(n);
 /** Local soya 46% tolerant match: soya 46% with NO B marker */
-const matchLocalSoya46 = (n: string): boolean => isSoya(n) && /46/.test(n) && !hasBMarker(n) && notOtherSoya(n);
+const hasLetterMarker = (n: string): boolean => /(?:^|[^a-z0-9])[a-z](?:$|[^a-z0-9])/.test(n) || /\d\s*%?\s*[a-z]$/.test(n);
+// Only the plain line (no A/B/C... marker). A line like "Local soya 46% C" is a DIFFERENT silo and must stay visible
+// under "other items" instead of being silently merged into the plain line.
+const matchLocalSoya46 = (n: string): boolean => isSoya(n) && /46/.test(n) && !hasLetterMarker(n) && notOtherSoya(n);
 
 export const DAILY_SPEND_ITEMS: DailySpendItemDef[] = [
   { en: 'Corn', ar: 'الذرة', aliases: ['Corn', 'Yellow Corn'] },

@@ -51,6 +51,13 @@ import { ControlPivotView } from './ControlPivotView';
 import { SadatControlReportView } from './SadatControlReportView';
 import { DriveSummaryView } from './DriveSummaryView';
 import { DailySpendView } from './DailySpendView';
+import { BatchCorrectionsModal } from './BatchCorrectionsModal';
+import {
+  BatchCorrection,
+  applyBatchCorrections,
+  loadBatchCorrections,
+  saveBatchCorrections,
+} from '../utils/batchCorrections';
 import { useCloudCatalog } from '../utils/catalogCloud';
 import {
   calculateCategoryTotals,
@@ -151,7 +158,20 @@ export const ExcelGrid: React.FC<ExcelGridProps> = ({
 
   const currentFontStep = FONT_SIZE_STEPS[fontStepIndex] || FONT_SIZE_STEPS[DEFAULT_FONT_STEP_INDEX];
 
-  const currentSheet = document.sheets[activeSheetIndex] || document.sheets[0];
+  // The sheet exactly as read from the report, and the sheet after applying batch corrections ("تعديل الباتش").
+  // Every report and total below is computed from the corrected sheet.
+  const rawSheet = document.sheets[activeSheetIndex] || document.sheets[0];
+  const [batchCorrections, setBatchCorrections] = useState<BatchCorrection[]>(() => loadBatchCorrections());
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+  const batchResult = useMemo(
+    () => applyBatchCorrections(rawSheet, batchCorrections),
+    [rawSheet, batchCorrections]
+  );
+  const currentSheet = batchResult.sheet;
+  const updateBatchCorrections = (next: BatchCorrection[]) => {
+    setBatchCorrections(next);
+    saveBatchCorrections(next);
+  };
 
   // Detect index of "نوع الصنف" column if present
   const itemTypeColIndex = useMemo(() => {
@@ -706,6 +726,17 @@ export const ExcelGrid: React.FC<ExcelGridProps> = ({
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+      {isBatchModalOpen && (
+        <BatchCorrectionsModal
+          rawSheet={rawSheet}
+          corrections={batchCorrections}
+          applied={batchResult.applied}
+          unmatchedFormulas={batchResult.unmatchedFormulas}
+          onChange={updateBatchCorrections}
+          onClose={() => setIsBatchModalOpen(false)}
+        />
+      )}
+
       {/* Page Switcher & Direction Switch Bar */}
       <div className="px-4 sm:px-6 pt-3 pb-2 border-b border-slate-200 bg-slate-50/40 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center flex-wrap gap-2">
@@ -771,6 +802,23 @@ export const ExcelGrid: React.FC<ExcelGridProps> = ({
           >
             <ListOrdered className="w-3.5 h-3.5" />
             <span>الصرف اليومي (أصناف مختصرة)</span>
+          </button>
+
+          <button
+            onClick={() => setIsBatchModalOpen(true)}
+            className={`px-3.5 py-1.5 text-xs font-bold rounded-lg border transition-all flex items-center gap-1.5 cursor-pointer ${
+              batchResult.applied.length > 0
+                ? 'bg-amber-50 text-amber-900 border-amber-400 hover:bg-amber-100'
+                : 'bg-white text-slate-800 border-slate-200 hover:bg-slate-50'
+            }`}
+            title="تعديل كميات باتشة بملف تعديل (Excel / PDF) أو يدوياً"
+          >
+            <span>🛠 تعديل الباتش</span>
+            {batchResult.applied.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px] font-extrabold">
+                {batchResult.applied.length}
+              </span>
+            )}
           </button>
         </div>
 
