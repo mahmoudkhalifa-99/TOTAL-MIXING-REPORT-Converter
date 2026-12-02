@@ -15,10 +15,13 @@ import { extractMatrixFromPdfLocal } from './localPdfExtractor';
 
 export interface BatchCorrectionItem {
   name: string;
-  /** NEW actual quantity (same unit as the report, kg) */
-  actual: number;
+  /** NEW actual quantity (same unit as the report, kg). Leave undefined to keep the report's actual. */
+  actual?: number;
   oldActual?: number;
+  /** Target as shown in the correction file (information only, it is NOT applied) */
   target?: number;
+  /** NEW target quantity typed by hand: this one IS applied to the report's Target column */
+  newTarget?: number;
 }
 
 export interface BatchCorrection {
@@ -34,6 +37,8 @@ export interface BatchCorrection {
 export interface AppliedBatchChange {
   formula: string;
   item: string;
+  /** which column was changed */
+  field: 'actual' | 'target';
   from: number | null;
   to: number;
   added: boolean;
@@ -88,7 +93,10 @@ export function mergeBatchCorrection(list: BatchCorrection[], incoming: BatchCor
   if (!existing) return [...list, incoming];
   const byName = new Map<string, BatchCorrectionItem>();
   existing.items.forEach((i) => byName.set(compactKey(i.name), i));
-  incoming.items.forEach((i) => byName.set(compactKey(i.name), i));
+  incoming.items.forEach((i) => {
+    const prev = byName.get(compactKey(i.name));
+    byName.set(compactKey(i.name), prev ? { ...prev, ...i, actual: i.actual ?? prev.actual, newTarget: i.newTarget ?? prev.newTarget } : i);
+  });
   const merged: BatchCorrection = {
     ...existing,
     formula: incoming.formula,
@@ -302,8 +310,8 @@ export function applyBatchCorrections(sheet: SheetData, corrections: BatchCorrec
   const unmatchedFormulas: string[] = [];
   if (!sheet || !corrections || corrections.length === 0) return { sheet, applied, unmatchedFormulas };
 
-  const { formulaCol, nameCol, actualCol } = columnsOf(sheet);
-  if (formulaCol === -1 || nameCol === -1 || actualCol === -1) return { sheet, applied, unmatchedFormulas };
+  const { formulaCol, nameCol, actualCol, targetCol } = columnsOf(sheet);
+  if (formulaCol === -1 || nameCol === -1 || (actualCol === -1 && targetCol === -1)) return { sheet, applied, unmatchedFormulas };
 
   const rows = sheet.rows.map((r) => [...r]);
   const formulaKeys = new Map<string, string>();
@@ -313,6 +321,7 @@ export function applyBatchCorrections(sheet: SheetData, corrections: BatchCorrec
   });
 
   let actualDelta = 0;
+  let targetDelta = 0;
 
   for (const corr of corrections) {
     const batchKey = findBatchKey(formulaKeys, corr.formula);
@@ -341,35 +350,54 @@ export function applyBatchCorrections(sheet: SheetData, corrections: BatchCorrec
       if (matchIdx === -1) matchIdx = looseIdx;
 
       if (matchIdx !== -1) {
-        const before = parseNumericCell(rows[matchIdx][actualCol]);
-        if (Math.abs(before - item.actual) < 1e-9) continue;
-        rows[matchIdx][actualCol] = formatLike(rows[matchIdx][actualCol], item.actual);
-        actualDelta += item.actual - before;
-        applied.push({ formula: batchLabel, item: item.name, from: before, to: item.actual, added: false });
-      } else if (lastRowIdx !== -1 && item.actual !== 0) {
+        if (item.actual !== undefined && actualCol !== -1) {
+          const before = parseNumericCell(rows[matchIdx][actualCol]);
+          if (Math.abs(before - item.actual) >= 1e-9) {
+            rows[matchIdx][actualCol] = formatLike(rows[matchIdx][actualCol], item.actual);
+            actualDelta += item.actual - before;
+            applied.push({ formula: batchLabel, item: item.name, field: 'actual', from: before, to: item.actual, added: false });
+          }
+        }
+        if (item.newTarget !== undefined && targetCol !== -1) {
+          const beforeT = parseNumericCell(rows[matchIdx][targetCol]);
+          if (Math.abs(beforeT - item.newTarget) >= 1e-9) {
+            rows[matchIdx][targetCol] = formatLike(rows[matchIdx][targetCol], item.newTarget);
+            targetDelta += item.newTarget - beforeT;
+            applied.push({ formula: batchLabel, item: item.name, field: 'target', from: beforeT, to: item.newTarget, added: false });
+          }
+        }
+      } else if (lastRowIdx !== -1 && ((item.actual ?? 0) !== 0 || (item.newTarget ?? 0) !== 0)) {
         // Item is missing from the batch in the report: add it right after the batch's last row
         const clone = rows[lastRowIdx].map((v) => (typeof v === 'number' ? 0 : ''));
         clone[formulaCol] = rows[lastRowIdx][formulaCol];
         for (let c = 0; c < clone.length; c++) {
           // keep descriptive columns such as the item type and the batch number
-          if (c !== nameCol && c !== actualCol && /نوع|supledger|subledger/i.test(sheet.headers[c] || '')) {
+          if (c !== nameCol && c !== actualCol && c !== targetCol && /نوع|supledger|subledger/i.test(sheet.headers[c] || '')) {
             clone[c] = rows[lastRowIdx][c];
           }
         }
         clone[nameCol] = item.name;
-        clone[actualCol] = formatLike('0.000', item.actual);
+        if (actualCol !== -1) clone[actualCol] = formatLike('0.000', item.actual ?? 0);
+        if (targetCol !== -1) clone[targetCol] = formatLike('0.000', item.newTarget ?? 0);
         rows.splice(lastRowIdx + 1, 0, clone);
-        actualDelta += item.actual;
-        applied.push({ formula: batchLabel, item: item.name, from: null, to: item.actual, added: true });
+        actualDelta += item.actual ?? 0;
+        targetDelta += item.newTarget ?? 0;
+        applied.push({ formula: batchLabel, item: item.name, field: 'actual', from: null, to: item.actual ?? 0, added: true });
       }
     }
   }
 
   let totalsRow = sheet.totalsRow;
-  if (totalsRow && actualDelta !== 0 && actualCol < totalsRow.length) {
-    const current = parseNumericCell(totalsRow[actualCol]);
+  if (totalsRow) {
     totalsRow = [...totalsRow];
-    totalsRow[actualCol] = formatLike(totalsRow[actualCol], Number((current + actualDelta).toFixed(6)));
+    if (actualDelta !== 0 && actualCol !== -1 && actualCol < totalsRow.length) {
+      const current = parseNumericCell(totalsRow[actualCol]);
+      totalsRow[actualCol] = formatLike(totalsRow[actualCol], Number((current + actualDelta).toFixed(6)));
+    }
+    if (targetDelta !== 0 && targetCol !== -1 && targetCol < totalsRow.length) {
+      const currentT = parseNumericCell(totalsRow[targetCol]);
+      totalsRow[targetCol] = formatLike(totalsRow[targetCol], Number((currentT + targetDelta).toFixed(6)));
+    }
   }
 
   return { sheet: { ...sheet, rows, totalsRow }, applied, unmatchedFormulas };

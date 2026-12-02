@@ -86,6 +86,7 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
   // ----- manual -----
   const [manualFormula, setManualFormula] = useState<string>(formulas[0] || '');
   const [edits, setEdits] = useState<Record<string, string>>({});
+  const [targetEdits, setTargetEdits] = useState<Record<string, string>>({});
   const [extraRows, setExtraRows] = useState<{ name: string; value: string }[]>([]);
 
   const batchRows = useMemo(() => getBatchRows(rawSheet, manualFormula), [rawSheet, manualFormula]);
@@ -99,14 +100,29 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
     return sv !== undefined ? String(sv) : '';
   };
 
+  const savedTarget = (name: string): number | undefined =>
+    savedForManual?.items.find((i) => compactKey(i.name) === compactKey(name))?.newTarget;
+
+  const targetInputValue = (name: string): string => {
+    if (targetEdits[name] !== undefined) return targetEdits[name];
+    const st = savedTarget(name);
+    return st !== undefined ? String(st) : '';
+  };
+
+  const toNumber = (raw: string): number | undefined => {
+    const t = raw.trim().replace(/,/g, '');
+    if (t === '') return undefined;
+    const v = parseFloat(t);
+    return Number.isFinite(v) ? v : undefined;
+  };
+
   const saveManual = () => {
     const items: BatchCorrectionItem[] = [];
     batchRows.forEach((r) => {
-      const raw = (edits[r.name] ?? (savedValue(r.name) !== undefined ? String(savedValue(r.name)) : '')).trim();
-      if (raw === '') return;
-      const v = parseFloat(raw.replace(/,/g, ''));
-      if (!Number.isFinite(v)) return;
-      items.push({ name: r.name, actual: v, oldActual: r.actual, target: r.target });
+      const actual = toNumber(inputValue(r.name));
+      const newTarget = toNumber(targetInputValue(r.name));
+      if (actual === undefined && newTarget === undefined) return;
+      items.push({ name: r.name, actual, newTarget, oldActual: r.actual, target: r.target });
     });
     extraRows.forEach((r) => {
       const v = parseFloat(r.value.replace(/,/g, ''));
@@ -123,6 +139,7 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
       })
     );
     setEdits({});
+    setTargetEdits({});
     setExtraRows([]);
     setTab('saved');
   };
@@ -162,7 +179,7 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
               <span>تعديل الباتش</span>
             </div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              استبدال الفعلي (Actual) لأصناف باتشة معيّنة، والتقارير كلها بتتحسب بعد التعديل.
+              استبدال الفعلي (Actual) أو الـ Target لأصناف باتشة معيّنة، والتقارير كلها بتتحسب بعد التعديل.
             </div>
           </div>
           <button
@@ -236,15 +253,19 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
                         <thead>
                           <tr className="text-slate-500 border-b border-slate-100">
                             <th className="text-right px-4 py-1.5 font-semibold">الصنف</th>
-                            <th className="px-3 py-1.5 font-semibold">الفعلي الأصلي</th>
-                            <th className="px-3 py-1.5 font-semibold">الفعلي بعد التعديل</th>
+                            <th className="px-3 py-1.5 font-semibold">القيمة الأصلية</th>
+                            <th className="px-3 py-1.5 font-semibold">بعد التعديل</th>
                           </tr>
                         </thead>
                         <tbody>
                           {changes.map((a) => (
-                            <tr key={a.item} className="border-b border-slate-50">
+                            <tr key={`${a.item}-${a.field}`} className="border-b border-slate-50">
                               <td className="px-4 py-1.5 font-semibold text-slate-800" dir="ltr" style={{ textAlign: 'right' }}>
-                                {a.item} {a.added && <span className="text-emerald-600">(صنف مضاف)</span>}
+                                {a.item}{' '}
+                                <span className={a.field === 'target' ? 'text-sky-600' : 'text-slate-400'}>
+                                  ({a.field === 'target' ? 'Target' : 'Actual'})
+                                </span>{' '}
+                                {a.added && <span className="text-emerald-600">(صنف مضاف)</span>}
                               </td>
                               <td className="px-3 py-1.5 text-center font-mono text-slate-500" dir="ltr">
                                 {fmt(a.from)}
@@ -356,18 +377,19 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
                               (compactKey(it.name).startsWith(compactKey(r.name)) &&
                                 /^\d+$/.test(compactKey(it.name).slice(compactKey(r.name).length)))
                           );
-                          const changed = cur ? Math.abs(cur.actual - it.actual) > 1e-9 : it.actual !== 0;
+                          const newVal = it.actual ?? cur?.actual ?? 0;
+                          const changed = cur ? Math.abs(cur.actual - newVal) > 1e-9 : newVal !== 0;
                           return (
                             <tr key={it.name} className={`border-b border-slate-50 ${changed ? 'bg-amber-50/60' : ''}`}>
                               <td className="px-4 py-1.5 font-semibold text-slate-800" dir="ltr" style={{ textAlign: 'right' }}>
                                 {it.name}
-                                {!cur && it.actual !== 0 && <span className="text-emerald-600"> (هيتضاف)</span>}
+                                {!cur && newVal !== 0 && <span className="text-emerald-600"> (هيتضاف)</span>}
                               </td>
                               <td className="px-3 py-1.5 text-center font-mono text-slate-500" dir="ltr">
                                 {cur ? fmt(cur.actual) : '—'}
                               </td>
                               <td className="px-3 py-1.5 text-center font-mono font-bold text-emerald-700" dir="ltr">
-                                {fmt(it.actual)}
+                                {fmt(newVal)}
                               </td>
                             </tr>
                           );
@@ -407,6 +429,7 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
                       onChange={(e) => {
                         setManualFormula(e.target.value);
                         setEdits({});
+                        setTargetEdits({});
                         setExtraRows([]);
                       }}
                       className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm font-bold bg-white"
@@ -426,6 +449,7 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
                         <tr className="bg-slate-50 text-slate-600 border-b border-slate-200">
                           <th className="text-right px-4 py-2 font-semibold">الصنف</th>
                           <th className="px-3 py-2 font-semibold">Target</th>
+                          <th className="px-3 py-2 font-semibold">Target الجديد</th>
                           <th className="px-3 py-2 font-semibold">الفعلي الأصلي</th>
                           <th className="px-3 py-2 font-semibold">الفعلي الجديد</th>
                         </tr>
@@ -439,6 +463,17 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
                             <td className="px-3 py-1.5 text-center font-mono text-slate-500" dir="ltr">
                               {fmt(r.target)}
                             </td>
+                            <td className="px-3 py-1">
+                              <input
+                                value={targetInputValue(r.name)}
+                                onChange={(e) => setTargetEdits({ ...targetEdits, [r.name]: e.target.value })}
+                                placeholder="بدون تعديل"
+                                inputMode="decimal"
+                                dir="ltr"
+                                className="w-full min-w-[90px] text-center font-mono text-xs border border-slate-300 rounded-md px-2 py-1 focus:border-sky-500 focus:ring-1 focus:ring-sky-500 outline-none"
+                                aria-label={`Target الجديد - ${r.name}`}
+                              />
+                            </td>
                             <td className="px-3 py-1.5 text-center font-mono text-slate-700" dir="ltr">
                               {fmt(r.actual)}
                             </td>
@@ -446,17 +481,18 @@ export const BatchCorrectionsModal: React.FC<BatchCorrectionsModalProps> = ({
                               <input
                                 value={inputValue(r.name)}
                                 onChange={(e) => setEdits({ ...edits, [r.name]: e.target.value })}
-                                placeholder="سيبه فاضي = من غير تعديل"
+                                placeholder="بدون تعديل"
                                 inputMode="decimal"
                                 dir="ltr"
-                                className="w-full text-center font-mono text-xs border border-slate-300 rounded-md px-2 py-1 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none"
+                                className="w-full min-w-[90px] text-center font-mono text-xs border border-slate-300 rounded-md px-2 py-1 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 outline-none"
+                                aria-label={`الفعلي الجديد - ${r.name}`}
                               />
                             </td>
                           </tr>
                         ))}
                         {extraRows.map((r, i) => (
                           <tr key={`extra-${i}`} className="border-b border-slate-50 bg-emerald-50/40">
-                            <td className="px-3 py-1" colSpan={3}>
+                            <td className="px-3 py-1" colSpan={4}>
                               <input
                                 value={r.name}
                                 onChange={(e) =>

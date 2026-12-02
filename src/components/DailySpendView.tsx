@@ -11,13 +11,22 @@ import {
   X,
   Trash2,
   Pencil,
+  GripVertical,
+  ChevronUp,
+  ChevronDown,
+  RefreshCw,
+  RotateCcw,
 } from 'lucide-react';
 import { SheetData } from '../types/converter';
 import {
   calculateDailySpend,
   DAILY_SPEND_ITEMS,
   DailySpendCustomItem,
+  DailySpendRow,
   DailySpendCodeOverrides,
+  DailySpendLayout,
+  DAILY_SPEND_LAYOUT_KEY,
+  loadDailySpendLayout,
   DAILY_SPEND_CUSTOM_ITEMS_KEY,
   DAILY_SPEND_CODE_OVERRIDES_KEY,
   loadDailySpendCustomItems,
@@ -104,7 +113,13 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
   const [codeOverrides, setCodeOverrides] = useState<DailySpendCodeOverrides>(() => loadDailySpendCodeOverrides());
 
   const [showAddForm, setShowAddForm] = useState<boolean>(false);
-  const [form, setForm] = useState({ en: '', ar: '', code: '', driveCode: '' });
+  const [form, setForm] = useState({ en: '', ar: '', code: '', driveCode: '', match: '' });
+  const [formPosition, setFormPosition] = useState<string>('__end__');
+  const [replaceKey, setReplaceKey] = useState<string | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const [layout, setLayout] = useState<DailySpendLayout>(() => loadDailySpendLayout());
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [overKey, setOverKey] = useState<string | null>(null);
   const [formError, setFormError] = useState<string>('');
 
   // Lets the print stylesheet print ONLY this report (see index.css)
@@ -127,8 +142,8 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
   };
 
   const report = useMemo(
-    () => calculateDailySpend(sheet, metric, divisor, documentTitle, customItems, codeOverrides),
-    [sheet, metric, divisor, documentTitle, customItems, codeOverrides]
+    () => calculateDailySpend(sheet, metric, divisor, documentTitle, customItems, codeOverrides, layout),
+    [sheet, metric, divisor, documentTitle, customItems, codeOverrides, layout]
   );
 
   // Category totals (fattening / fish / duck / pets) for the WHOLE file, summed automatically by formula type.
@@ -225,44 +240,121 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
     }
   };
 
-  const nameExists = (en: string) => {
-    const k = en.trim().toLowerCase();
-    return (
-      DAILY_SPEND_ITEMS.some((d) => d.en.toLowerCase() === k) ||
-      customItems.some((c) => c.en.trim().toLowerCase() === k)
-    );
+  const fullKeys = report.rows.map((r) => r.en);
+
+  const saveLayout = (next: DailySpendLayout) => {
+    setLayout(next);
+    persist(DAILY_SPEND_LAYOUT_KEY, next);
   };
 
-  const addItem = (item: DailySpendCustomItem): boolean => {
+  // a visible line with this name already exists (deleted built-in lines don't count)
+  const nameExists = (en: string) => {
+    const k = en.trim().toLowerCase();
+    return report.rows.some((r) => r.en.trim().toLowerCase() === k);
+  };
+
+  /**
+   * Adds a custom line. `beforeKey` = put it before that line (null = at the end).
+   * `replaceRow` = also delete that line, so the new one takes its place.
+   */
+  const commitAdd = (item: DailySpendCustomItem, beforeKey: string | null, replaceRow?: DailySpendRow): boolean => {
     const en = item.en.trim();
     if (!en) {
       setFormError('اكتب اسم الصنف أولاً');
       return false;
     }
-    if (nameExists(en)) {
+    if (nameExists(en) && !(replaceRow && replaceRow.en.trim().toLowerCase() === en.toLowerCase())) {
       setFormError('هذا الصنف موجود بالفعل في القائمة');
       return false;
     }
-    const next = [
-      ...customItems,
-      {
-        en,
-        ar: (item.ar || '').trim(),
-        code: item.code?.trim() || undefined,
-        driveCode: item.driveCode?.trim() || undefined,
-      },
-    ];
-    setCustomItems(next);
-    persist(DAILY_SPEND_CUSTOM_ITEMS_KEY, next);
+    const newItem: DailySpendCustomItem = {
+      en,
+      ar: (item.ar || '').trim(),
+      code: item.code?.trim() || undefined,
+      driveCode: item.driveCode?.trim() || undefined,
+      match: item.match?.trim() || undefined,
+    };
+
+    let nextCustom = [...customItems, newItem];
+    let order = fullKeys.slice();
+    const at = beforeKey ? order.indexOf(beforeKey) : -1;
+    if (at === -1) order.push(en);
+    else order.splice(at, 0, en);
+
+    let hidden = layout.hidden;
+    if (replaceRow) {
+      order = order.filter((k) => k !== replaceRow.en);
+      if (replaceRow.custom) nextCustom = nextCustom.filter((c) => c.en !== replaceRow.en);
+      else hidden = [...hidden, replaceRow.en];
+    }
+
+    setCustomItems(nextCustom);
+    persist(DAILY_SPEND_CUSTOM_ITEMS_KEY, nextCustom);
+    saveLayout({ hidden, order });
     setFormError('');
     return true;
   };
+
+  const addItem = (item: DailySpendCustomItem): boolean => commitAdd(item, null);
 
   const removeCustom = (en: string) => {
     const next = customItems.filter((c) => c.en !== en);
     setCustomItems(next);
     persist(DAILY_SPEND_CUSTOM_ITEMS_KEY, next);
+    saveLayout({ ...layout, order: layout.order.filter((k) => k !== en) });
   };
+
+  /** Delete any line: a custom line is removed, a built-in line is hidden (and can be restored below the table). */
+  const deleteRow = (r: DailySpendRow) => {
+    if (r.custom) removeCustom(r.en);
+    else if (!layout.hidden.includes(r.en)) saveLayout({ ...layout, hidden: [...layout.hidden, r.en] });
+  };
+
+  const restoreRow = (en: string) => {
+    // put the line back before the next built-in line that is currently shown (its default neighbourhood)
+    const defIdx = DAILY_SPEND_ITEMS.findIndex((d) => d.en === en);
+    let before: string | null = null;
+    for (let j = defIdx + 1; j < DAILY_SPEND_ITEMS.length; j++) {
+      if (fullKeys.includes(DAILY_SPEND_ITEMS[j].en)) {
+        before = DAILY_SPEND_ITEMS[j].en;
+        break;
+      }
+    }
+    const order = fullKeys.filter((k) => k !== en);
+    const at = before ? order.indexOf(before) : -1;
+    if (at === -1) order.push(en);
+    else order.splice(at, 0, en);
+    saveLayout({ hidden: layout.hidden.filter((h) => h !== en), order });
+  };
+
+  const moveKey = (fromKey: string, beforeKey: string | null) => {
+    if (fromKey === beforeKey) return;
+    const order = fullKeys.filter((k) => k !== fromKey);
+    const at = beforeKey ? order.indexOf(beforeKey) : -1;
+    if (at === -1) order.push(fromKey);
+    else order.splice(at, 0, fromKey);
+    saveLayout({ ...layout, order });
+  };
+
+  const stepRow = (key: string, dir: -1 | 1) => {
+    const i = shownRows.findIndex((r) => r.en === key);
+    const neighbour = shownRows[i + dir];
+    if (i === -1 || !neighbour) return;
+    if (dir === -1) moveKey(key, neighbour.en);
+    else moveKey(key, fullKeys[fullKeys.indexOf(neighbour.en) + 1] ?? null);
+  };
+
+  const startReplace = (r: DailySpendRow) => {
+    setReplaceKey(r.en);
+    setForm({ en: '', ar: '', code: '', driveCode: '', match: '' });
+    setFormError('');
+    setShowAddForm(true);
+  };
+
+  // bring the form into view when it opens from a row's "replace" button
+  useEffect(() => {
+    if (showAddForm) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [showAddForm, replaceKey]);
 
   const saveCode = (en: string, field: 'code' | 'driveCode', value: string, autoValue: string) => {
     const next: DailySpendCodeOverrides = { ...codeOverrides, [en]: { ...(codeOverrides[en] || {}) } };
@@ -277,8 +369,12 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
 
   const submitForm = (e: React.FormEvent) => {
     e.preventDefault();
-    if (addItem(form)) {
-      setForm({ en: '', ar: '', code: '', driveCode: '' });
+    const replaceRow = replaceKey ? report.rows.find((r) => r.en === replaceKey) : undefined;
+    const before = replaceRow ? replaceRow.en : formPosition === '__end__' ? null : formPosition;
+    if (commitAdd(form, before, replaceRow)) {
+      setForm({ en: '', ar: '', code: '', driveCode: '', match: '' });
+      setFormPosition('__end__');
+      setReplaceKey(null);
       setShowAddForm(false);
     }
   };
@@ -318,6 +414,7 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
           type="button"
           onClick={() => {
             setShowAddForm((v) => !v);
+            setReplaceKey(null);
             setFormError('');
           }}
           className="px-3.5 py-1.5 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-lg flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -369,10 +466,19 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
       {/* Add item form */}
       {showAddForm && (
         <form
+          ref={formRef}
           onSubmit={submitForm}
           className="max-w-3xl mx-auto bg-slate-50 border border-slate-200 rounded-xl p-4 print:hidden"
         >
-          <div className="text-sm font-extrabold text-slate-900 mb-3">إضافة صنف جديد للتقرير</div>
+          <div className="text-sm font-extrabold text-slate-900 mb-3">
+            {replaceKey ? (
+              <>
+                استبدال <span dir="ltr">«{replaceKey}»</span> بصنف جديد (يأخذ نفس المكان)
+              </>
+            ) : (
+              'إضافة صنف جديد للتقرير'
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
               <span className="block text-xs font-bold text-slate-700 mb-1">
@@ -416,6 +522,35 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
                 placeholder="اتركه فارغاً ليتحدد تلقائياً"
               />
             </label>
+            <label className="block">
+              <span className="block text-xs font-bold text-slate-700 mb-1">
+                الاسم في ملف التقرير (لو مختلف عن الاسم المعروض)
+              </span>
+              <input
+                className={inputCls}
+                dir="ltr"
+                value={form.match}
+                onChange={(e) => setForm({ ...form, match: e.target.value })}
+                placeholder="مثال: Local soya 46% C"
+              />
+            </label>
+            {!replaceKey && (
+              <label className="block">
+                <span className="block text-xs font-bold text-slate-700 mb-1">مكان الصنف في الجدول</span>
+                <select
+                  className={inputCls}
+                  value={formPosition}
+                  onChange={(e) => setFormPosition(e.target.value)}
+                >
+                  <option value="__end__">في آخر الجدول</option>
+                  {report.rows.map((r) => (
+                    <option key={r.en} value={r.en}>
+                      قبل: {r.en}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
           {formError && <p className="text-xs font-bold text-rose-600 mt-2">{formError}</p>}
           <div className="flex items-center gap-2 mt-3">
@@ -440,12 +575,12 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
       >
         <table className="w-full border-collapse text-sm table-fixed min-w-[640px]">
           <colgroup>
-            <col style={{ width: '30%' }} />
-            <col style={{ width: '13%' }} />
+            <col style={{ width: '26%' }} />
             <col style={{ width: '12%' }} />
+            <col style={{ width: '11%' }} />
+            <col style={{ width: '16%' }} />
             <col style={{ width: '19%' }} />
-            <col style={{ width: '22%' }} />
-            <col style={{ width: '4%' }} className="print:hidden" />
+            <col style={{ width: '16%' }} className="print:hidden" />
           </colgroup>
           <thead>
             <tr className="bg-[#ffff00] text-slate-950">
@@ -454,14 +589,44 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
               <th className="border border-slate-900 px-2 py-2.5 text-center font-extrabold whitespace-nowrap">كود درايف</th>
               <th className="border border-slate-900 px-2 py-2.5 text-center font-extrabold leading-snug">{qtyHeader}</th>
               <th className="border border-slate-900 px-3 py-2.5 text-center font-extrabold">الصنف</th>
-              <th className="border border-slate-900 w-8 print:hidden" aria-label="إجراءات" />
+              <th className="border border-slate-900 print:hidden" aria-label="إجراءات" />
             </tr>
           </thead>
           <tbody>
             {shownRows.map((r) => {
               const manual = codeOverrides[r.en] || {};
               return (
-                <tr key={`${r.index}-${r.en}`}>
+                <tr
+                  key={r.en}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragKey(r.en);
+                    e.dataTransfer.effectAllowed = 'move';
+                    try {
+                      e.dataTransfer.setData('text/plain', r.en);
+                    } catch {
+                      // some browsers restrict setData; the state above is enough
+                    }
+                  }}
+                  onDragOver={(e) => {
+                    if (!dragKey) return;
+                    e.preventDefault();
+                    setOverKey(r.en);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragKey) moveKey(dragKey, r.en);
+                    setDragKey(null);
+                    setOverKey(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragKey(null);
+                    setOverKey(null);
+                  }}
+                  className={`${dragKey === r.en ? 'opacity-40' : ''} ${
+                    overKey === r.en && dragKey && dragKey !== r.en ? 'outline outline-2 -outline-offset-2 outline-emerald-500' : ''
+                  }`}
+                >
                   <td className="border border-slate-900 bg-[#fdebd0] px-3 py-1.5 text-center font-bold text-slate-900 break-words" dir="ltr">
                     {r.en}
                   </td>
@@ -493,21 +658,83 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
                     {r.ar}
                   </td>
                   <td className="border border-slate-900 bg-white text-center print:hidden">
-                    {r.custom ? (
+                    <div className="flex items-center justify-center gap-0.5" dir="ltr">
+                      <span
+                        className="p-1 text-slate-400 cursor-grab active:cursor-grabbing"
+                        title="اسحب الصف لتغيير ترتيبه"
+                        aria-hidden="true"
+                      >
+                        <GripVertical className="w-3.5 h-3.5" />
+                      </span>
                       <button
                         type="button"
-                        onClick={() => removeCustom(r.en)}
+                        onClick={() => stepRow(r.en, -1)}
+                        disabled={shownRows[0]?.en === r.en}
+                        className="p-0.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded disabled:opacity-25 disabled:hover:bg-transparent cursor-pointer"
+                        title="رفع لأعلى"
+                        aria-label={`رفع ${r.en} لأعلى`}
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepRow(r.en, 1)}
+                        disabled={shownRows[shownRows.length - 1]?.en === r.en}
+                        className="p-0.5 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded disabled:opacity-25 disabled:hover:bg-transparent cursor-pointer"
+                        title="إنزال لأسفل"
+                        aria-label={`إنزال ${r.en} لأسفل`}
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => startReplace(r)}
+                        className="p-1 text-sky-600 hover:text-sky-800 hover:bg-sky-50 rounded cursor-pointer"
+                        title="استبدال هذا الصنف بصنف آخر في نفس المكان"
+                        aria-label={`استبدال ${r.en}`}
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteRow(r)}
                         className="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded cursor-pointer"
-                        title="حذف هذا الصنف المضاف"
+                        title="حذف هذا الصنف من التقرير"
                         aria-label={`حذف ${r.en}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                    ) : null}
+                    </div>
                   </td>
                 </tr>
               );
             })}
+            {dragKey && (
+              <tr
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setOverKey('__end__');
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragKey) moveKey(dragKey, null);
+                  setDragKey(null);
+                  setOverKey(null);
+                }}
+                className="print:hidden"
+              >
+                <td
+                  colSpan={6}
+                  className={`border border-dashed px-3 py-2.5 text-center text-xs font-bold ${
+                    overKey === '__end__'
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-800'
+                      : 'border-slate-400 bg-slate-50 text-slate-500'
+                  }`}
+                >
+                  أسقط هنا لنقل الصنف إلى آخر الجدول
+                </td>
+              </tr>
+            )}
             <tr className="bg-emerald-100">
               <td className="border-2 border-slate-900 px-3 py-2 text-center font-extrabold text-slate-950">الإجمالي</td>
               <td className="border-2 border-slate-900" />
@@ -555,10 +782,49 @@ export const DailySpendView: React.FC<DailySpendViewProps> = ({ sheet, fileName,
         )}
       </div>
 
+      {(layout.hidden.length > 0 || layout.order.length > 0) && (
+        <div className="max-w-4xl mx-auto flex items-center gap-2 flex-wrap text-xs print:hidden">
+          {layout.hidden.length > 0 && (
+            <>
+              <span className="font-bold text-slate-600">أصناف محذوفة:</span>
+              {layout.hidden.map((h) => (
+                <button
+                  key={h}
+                  type="button"
+                  onClick={() => restoreRow(h)}
+                  className="px-2 py-1 rounded-full bg-white border border-slate-300 hover:border-emerald-500 hover:bg-emerald-50 font-semibold text-slate-700 flex items-center gap-1 cursor-pointer"
+                  title="استعادة الصنف"
+                  dir="ltr"
+                >
+                  <RotateCcw className="w-3 h-3 text-emerald-600" />
+                  {h}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => saveLayout({ ...layout, hidden: [] })}
+                className="font-bold text-emerald-700 hover:text-emerald-800 cursor-pointer"
+              >
+                استعادة الكل
+              </button>
+            </>
+          )}
+          {layout.order.length > 0 && (
+            <button
+              type="button"
+              onClick={() => saveLayout({ ...layout, order: [] })}
+              className="mr-auto font-bold text-slate-600 hover:text-slate-900 underline cursor-pointer"
+            >
+              إعادة الترتيب الافتراضي
+            </button>
+          )}
+        </div>
+      )}
+
       <p className="max-w-4xl mx-auto text-[11px] text-slate-500 flex items-center gap-1 print:hidden">
         <Pencil className="w-3 h-3" />
         <span>
-          انقر على أي كود (الصنف أو الدريف) لتعديله. الأكواد المعدّلة يدوياً بتظهر باللون الأخضر، وتفريغ الخانة بيرجعها للكود التلقائي.
+          انقر على أي كود (الصنف أو الدريف) لتعديله، واسحب الصف (⠿) أو استخدم الأسهم لتغيير الترتيب، و🔄 لاستبدال صنف بآخر في مكانه. الأكواد المعدّلة يدوياً بتظهر باللون الأخضر، وتفريغ الخانة بيرجعها للكود التلقائي.
         </span>
       </p>
 

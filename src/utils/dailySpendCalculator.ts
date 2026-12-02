@@ -42,6 +42,32 @@ export interface DailySpendCustomItem {
   ar: string;
   code?: string;
   driveCode?: string;
+  /** Optional name as it appears in the uploaded report, when it differs from the displayed English name */
+  match?: string;
+}
+
+/**
+ * The user's layout of the report: which built-in lines are deleted and the display order of the lines
+ * (keys are the English names). Custom lines are added/removed through `customItems`.
+ */
+export interface DailySpendLayout {
+  hidden: string[];
+  order: string[];
+}
+
+export const DAILY_SPEND_LAYOUT_KEY = 'daily_spend_layout_v1';
+
+export function loadDailySpendLayout(): DailySpendLayout {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(DAILY_SPEND_LAYOUT_KEY) : null;
+    const parsed = raw ? JSON.parse(raw) : null;
+    return {
+      hidden: Array.isArray(parsed?.hidden) ? parsed.hidden.filter((x: any) => typeof x === 'string') : [],
+      order: Array.isArray(parsed?.order) ? parsed.order.filter((x: any) => typeof x === 'string') : [],
+    };
+  } catch {
+    return { hidden: [], order: [] };
+  }
 }
 
 /** Per-line manual edits of the codes (key = English name of the line) */
@@ -151,21 +177,38 @@ export function calculateDailySpend(
   divisor: number,
   documentTitle?: string,
   customItems: DailySpendCustomItem[] = [],
-  codeOverrides: DailySpendCodeOverrides = {}
+  codeOverrides: DailySpendCodeOverrides = {},
+  layout: DailySpendLayout = { hidden: [], order: [] }
 ): DailySpendReport {
-  const allItems: DailySpendItemDef[] = [
-    ...DAILY_SPEND_ITEMS,
+  const hiddenSet = new Set(layout.hidden);
+  const unordered: DailySpendItemDef[] = [
+    // a deleted built-in line is simply left out: its quantity then shows under "other items"
+    ...DAILY_SPEND_ITEMS.filter((d) => !hiddenSet.has(d.en)),
     ...customItems
       .filter((c) => c.en && c.en.trim())
       .map<DailySpendItemDef>((c) => ({
         en: c.en.trim(),
         ar: (c.ar || '').trim(),
-        aliases: [c.en.trim()],
+        aliases: [c.en.trim(), ...(c.match && c.match.trim() ? [c.match.trim()] : [])],
         code: c.code,
         driveCode: c.driveCode,
         custom: true,
       })),
   ];
+
+  // apply the user's order (lines that are not in the saved order keep their default position, after the ordered ones)
+  const orderPos = new Map<string, number>();
+  layout.order.forEach((k, idx) => {
+    if (!orderPos.has(k)) orderPos.set(k, idx);
+  });
+  const allItems: DailySpendItemDef[] = unordered
+    .map((d, i) => ({ d, i }))
+    .sort((a, b) => {
+      const pa = orderPos.has(a.d.en) ? (orderPos.get(a.d.en) as number) : Number.MAX_SAFE_INTEGER;
+      const pb = orderPos.has(b.d.en) ? (orderPos.get(b.d.en) as number) : Number.MAX_SAFE_INTEGER;
+      return pa !== pb ? pa - pb : a.i - b.i;
+    })
+    .map((x) => x.d);
 
   const rowsOut: DailySpendRow[] = allItems.map((d, i) => ({
     index: i,
